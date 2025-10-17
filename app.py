@@ -116,6 +116,32 @@ def evaluate_custom_expression(expression: str, x: np.ndarray) -> np.ndarray:
     return np.asarray(eval(compiled, {"__builtins__": {}}, allowed_names), dtype=np.float64)
 
 
+def compute_noiseless_target(function_choice: str, custom_expression: str, x: np.ndarray) -> np.ndarray:
+    """Return the noiseless target values for the given x grid.
+
+    This mirrors the function selection used in the UI, but can be applied to any
+    resolution of x so plotting can use a dense grid independent of sample count.
+    """
+    try:
+        if function_choice == "Sine":
+            return np.sin(x)
+        elif function_choice == "Polynomial x":
+            return x
+        elif function_choice == "Polynomial x^2":
+            return x ** 2
+        elif function_choice == "Polynomial x^3 - x":
+            return x ** 3 - x
+        elif function_choice == "Polynomial x^5 - 10x^3 + 9x":
+            return x ** 5 - 10 * (x ** 3) + 9 * x
+        elif function_choice == "Polynomial (x-1)(x+1)(x-2)":
+            return (x - 1.0) * (x + 1.0) * (x - 2.0)
+        else:
+            return evaluate_custom_expression(custom_expression, x)
+    except Exception as exc:
+        st.error(f"Error in custom expression: {exc}")
+        return np.zeros_like(x)
+
+
 # -----------------------------
 # Streamlit UI and orchestration
 # -----------------------------
@@ -125,7 +151,8 @@ st.write(
     "Explore the Universal Approximation Theorem using a 1-hidden-layer feedforward neural network to approximate a target function.  \n"
     "The theorem states that, given enough neurons, such a network can approximate any continuous function to any degree of accuracy.  \n"
     "Importantly, the theorem only guarantees the existence of a set of model parameters that achieve the above - it does not provide or guarantee a method to find it.  \n"
-    "Thankfully, backpropagation and gradient descent have proven remarkably effective at finding such parameters for a wide range of functions and domains. Try your hand at manual mode if you want to experience firsthand just how much of a difference these methods make."
+    "Thankfully, backpropagation and gradient descent have proven remarkably effective at finding such parameters for a wide range of functions and domains.\
+    Try your hand at manual mode to experience firsthand just how much of a difference these methods make."
 )
 
 
@@ -217,29 +244,17 @@ x_values = np.linspace(x_min, x_max, int(num_points), dtype=np.float64).reshape(
 # Scale inputs to [-1, 1] based on symmetric range R
 x_scaled = x_values / max(abs(x_max), 1e-12)
 
-try:
-    if function_choice == "Sine":
-        y_noiseless = np.sin(x_values)
-    elif function_choice == "Polynomial x":
-        y_noiseless = x_values
-    elif function_choice == "Polynomial x^2":
-        y_noiseless = x_values ** 2
-    elif function_choice == "Polynomial x^3 - x":
-        y_noiseless = x_values ** 3 - x_values
-    elif function_choice == "Polynomial x^5 - 10x^3 + 9x":
-        y_noiseless = x_values ** 5 - 10 * (x_values ** 3) + 9 * x_values
-    elif function_choice == "Polynomial (x-1)(x+1)(x-2)":
-        y_noiseless = (x_values - 1.0) * (x_values + 1.0) * (x_values - 2.0)
-    else:
-        y_noiseless = evaluate_custom_expression(custom_expression, x_values)
-except Exception as exc:
-    st.error(f"Error in custom expression: {exc}")
-    y_noiseless = np.zeros_like(x_values)
+# Dense plotting grid for true function (decoupled from training samples)
+x_plot_values = np.linspace(x_min, x_max, 1000, dtype=np.float64).reshape(-1, 1)
+
+# Noiseless target on both sample grid and dense plot grid
+y_noiseless_samples = compute_noiseless_target(function_choice, custom_expression, x_values)
+y_noiseless_plot = compute_noiseless_target(function_choice, custom_expression, x_plot_values)
 
 if noise_std > 0.0:
-    y_true = y_noiseless + rng.normal(0.0, noise_std, size=y_noiseless.shape)
+    y_true = y_noiseless_samples + rng.normal(0.0, noise_std, size=y_noiseless_samples.shape)
 else:
-    y_true = y_noiseless
+    y_true = y_noiseless_samples
 
 
 # Initialize/handle parameters based on mode
@@ -362,8 +377,8 @@ with plot_container:
             st.subheader("Target Function vs. Network Approximation")
             fig, ax = plt.subplots(figsize=(6, 4))
             ax.plot(
-                x_values.ravel(),
-                y_noiseless.ravel(),
+                x_plot_values.ravel(),
+                y_noiseless_plot.ravel(),
                 label="True f(x) (noiseless)",
                 color="#1f77b4",
                 alpha=0.35,
@@ -373,8 +388,8 @@ with plot_container:
             ax.set_xlabel("x")
             ax.set_ylabel("y")
             # Fix y-range to the real function values in manual mode
-            y_min_real = float(np.min(y_noiseless))
-            y_max_real = float(np.max(y_noiseless))
+            y_min_real = float(np.min(y_noiseless_plot))
+            y_max_real = float(np.max(y_noiseless_plot))
             y_span = y_max_real - y_min_real
             y_pad = 0.25 * y_span if y_span > 0 else 0.5
             ax.set_ylim(y_min_real - y_pad, y_max_real + y_pad)
@@ -405,8 +420,8 @@ with plot_container:
             st.subheader("Target Function vs. Network Approximation")
             fig, ax = plt.subplots(figsize=(6, 4))
             ax.plot(
-                x_values.ravel(),
-                y_noiseless.ravel(),
+                x_plot_values.ravel(),
+                y_noiseless_plot.ravel(),
                 label="True f(x) (noiseless)",
                 color="#1f77b4",
                 alpha=0.35,
