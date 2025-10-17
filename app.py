@@ -119,10 +119,11 @@ def evaluate_custom_expression(expression: str, x: np.ndarray) -> np.ndarray:
 # -----------------------------
 # Streamlit UI and orchestration
 # -----------------------------
-st.set_page_config(page_title="Universal Approximation Demo", layout="wide")
-st.title("Universal Approximation Theorem — Visual Demo")
+st.set_page_config(page_title="UAT Playground", layout="wide")
+st.title("Universal Approximation Theorem Visual Playground")
 st.write(
-    "Train a 1-hidden-layer neural network (NumPy) to approximate a target function."
+    "Explore the Universal Approximation Theorem using a 1-hidden-layer feedforward neural network to approximate a target function.  \n"
+    "The theorem states that, given enough neurons, such a network can approximate any continuous function to any degree of accuracy."
 )
 
 
@@ -131,6 +132,18 @@ def config_fingerprint(hidden_units: int, activation_name: str, seed: int) -> st
 
 
 with st.sidebar:
+    # Mode selector at the very top
+    mode = st.radio(
+        "Mode",
+        [
+            "Automated (Train)",
+            "Manual (ReLU sum)",
+        ],
+        index=0,
+        help="Manual mode lets you set one weight and one bias per hidden neuron and plots the ReLU sum.",
+    )
+
+    # Data section
     st.header("Data")
     function_choice = st.selectbox(
         "Target function",
@@ -146,30 +159,55 @@ with st.sidebar:
         index=0,
     )
 
-    custom_expression = "sin(2*x) + 0.3*cos(5*x)" if function_choice == "Custom expression" else ""
-    custom_expression = st.text_input("Custom expression f(x)", value=custom_expression, help="NumPy syntax, variable is x", disabled=function_choice != "Custom expression")
+    # Show custom expression input only when selected
+    custom_expression = ""
+    if function_choice == "Custom expression":
+        custom_expression = st.text_input(
+            "Custom expression f(x)",
+            value=st.session_state.get("custom_expression_value", "sin(2*x) + 0.3*cos(5*x)"),
+            help="NumPy syntax, variable is x",
+            key="custom_expression_value",
+        )
 
     # Symmetric domain control: x in [-R, R]
     R = st.number_input("Range R (domain: [-R, R])", value=3.0, min_value=0.5, max_value=10.0, step=0.5)
     x_min = -float(R)
     x_max = float(R)
-    num_points = int(st.number_input("Number of samples (max 512)", value=64, min_value=1, max_value=512, step=32))
-    noise_std = st.number_input("Noise std (added to target)", value=0.0, min_value=0.0, max_value=0.5, step=0.01)
 
+    if mode == "Automated (Train)":
+        num_points = int(st.number_input("Number of samples (max 512)", value=int(st.session_state.get("num_points_input", 64)), min_value=1, max_value=512, step=32, key="num_points_input"))
+        noise_std = st.number_input("Noise std (added to target)", value=float(st.session_state.get("noise_std_input", 0.0)), min_value=0.0, max_value=0.5, step=0.01, key="noise_std_input")
+    else:
+        # Hidden in manual mode; use last chosen values or defaults
+        num_points = int(st.session_state.get("num_points_input", 64))
+        noise_std = float(st.session_state.get("noise_std_input", 0.0))
+
+    # Network section after Data
     st.header("Network")
     activation_name = "ReLU"  # enforced
     hidden_units = int(st.number_input("Hidden neurons (max 128)", value=32, min_value=1, max_value=128, step=1))
-    learning_rate = st.number_input("Learning rate", value=0.05, min_value=0.0001, max_value=1.0, step=0.01, format="%f")
-    epochs_per_click = int(st.number_input("Epochs per Train", value=200, min_value=10, max_value=5000, step=10))
     seed = 42  # fixed seed
 
-    col_btn1, col_btn2, col_btn3 = st.columns(3)
-    with col_btn1:
-        reset_weights = st.button("Reset weights")
-    with col_btn2:
-        train_now = st.button("Train")
-    with col_btn3:
-        clear_history = st.button("Clear loss history")
+    # Controls differ per mode
+    if mode == "Automated (Train)":
+        learning_rate = st.number_input("Learning rate", value=0.05, min_value=0.0001, max_value=1.0, step=0.01, format="%f")
+        epochs_per_click = int(st.number_input("Epochs per Train", value=200, min_value=10, max_value=5000, step=10))
+
+        col_btn1, col_btn2, col_btn3 = st.columns(3)
+        with col_btn1:
+            reset_weights = st.button("Reset weights")
+        with col_btn2:
+            train_now = st.button("Train")
+        with col_btn3:
+            clear_history = st.button("Clear loss history")
+    else:
+        # Manual mode controls
+        col_m1, col_m2 = st.columns(2)
+        with col_m1:
+            reset_manual = st.button("Reset manual params")
+        with col_m2:
+            include_out = st.checkbox("Include output weights + bias", value=st.session_state.get("manual_use_out", False))
+        st.session_state.manual_use_out = bool(include_out)
 
 
 # Prepare data
@@ -203,36 +241,56 @@ else:
     y_true = y_noiseless
 
 
-# Initialize or update model parameters in session state
-fingerprint = config_fingerprint(hidden_units, activation_name, int(seed))
-if "params" not in st.session_state or reset_weights or st.session_state.get("fingerprint") != fingerprint:
-    st.session_state.params = initialize_parameters(hidden_units, rng)
-    st.session_state.fingerprint = fingerprint
-    st.session_state.loss_history = []
-    st.session_state.trained_epochs = 0
+# Initialize/handle parameters based on mode
+if mode == "Automated (Train)":
+    # Initialize or update model parameters in session state
+    fingerprint = config_fingerprint(hidden_units, activation_name, int(seed))
+    if "params" not in st.session_state or reset_weights or st.session_state.get("fingerprint") != fingerprint:
+        st.session_state.params = initialize_parameters(hidden_units, rng)
+        st.session_state.fingerprint = fingerprint
+        st.session_state.loss_history = []
+        st.session_state.trained_epochs = 0
 
-if clear_history:
-    st.session_state.loss_history = []
-    st.session_state.trained_epochs = 0
+    if clear_history:
+        st.session_state.loss_history = []
+        st.session_state.trained_epochs = 0
 
+    # Train if requested
+    if 'train_now' in locals() and train_now:
+        for _ in range(int(epochs_per_click)):
+            st.session_state.params, loss_value = train_one_batch(
+                x_values=x_scaled,
+                y_true=y_true,
+                params=st.session_state.params,
+                activation_name=activation_name,
+                learning_rate=float(learning_rate),
+            )
+            st.session_state.loss_history.append(loss_value)
+            st.session_state.trained_epochs += 1
 
-# Train if requested
-if train_now:
-    for _ in range(int(epochs_per_click)):
-        st.session_state.params, loss_value = train_one_batch(
-            x_values=x_scaled,
-            y_true=y_true,
-            params=st.session_state.params,
-            activation_name=activation_name,
-            learning_rate=float(learning_rate),
-        )
-        st.session_state.loss_history.append(loss_value)
-        st.session_state.trained_epochs += 1
+    # Predictions with current parameters
+    _, _, y_pred = forward_pass(x_scaled, st.session_state.params, activation_name)
+    current_loss = compute_loss(y_pred, y_true)
+else:
+    # Manual mode: maintain a simple dataframe for per-neuron params
+    manual_neuron_count_changed = st.session_state.get("manual_hidden_units") != hidden_units
+    if manual_neuron_count_changed or "manual_w1" not in st.session_state or ('reset_manual' in locals() and reset_manual):
+        st.session_state.manual_w1 = [1.0] * hidden_units
+        st.session_state.manual_b1 = [0.0] * hidden_units
+        st.session_state.manual_hidden_units = hidden_units
+        if st.session_state.get("manual_use_out", False):
+            st.session_state.manual_w2 = [1.0] * hidden_units
+        else:
+            st.session_state.manual_w2 = []
+        st.session_state.manual_b2 = 0.0
 
-
-# Predictions with current parameters
-_, _, y_pred = forward_pass(x_scaled, st.session_state.params, activation_name)
-current_loss = compute_loss(y_pred, y_true)
+    # Ensure arrays reflect toggle state and current hidden_units length
+    if st.session_state.get("manual_use_out", False):
+        if len(st.session_state.get("manual_w2", [])) != hidden_units:
+            st.session_state.manual_w2 = [1.0] * hidden_units
+    else:
+        st.session_state.manual_w2 = []
+    # Manual prediction will be computed after rendering controls (to the right of plot)
 
 
 # Parameter explanations (main area)
@@ -252,52 +310,140 @@ Plot shows sampled points (blue dots), the noiseless true function (light blue l
 """
 )
 
-# Layout: plots side-by-side
-left_col, right_col = st.columns(2)
+plot_container = st.container()
 
-with left_col:
-    st.subheader("Function vs. Network Approximation")
-    fig, ax = plt.subplots(figsize=(6, 4))
-    ax.plot(
-        x_values.ravel(),
-        y_noiseless.ravel(),
-        label="True f(x) (noiseless)",
-        color="#1f77b4",
-        alpha=0.35,
-        linewidth=1.5,
-    )
-    ax.scatter(
-        x_values.ravel(),
-        y_true.ravel(),
-        s=12,
-        color="#1f77b4",
-        alpha=0.8,
-        label="Samples",
-        zorder=3,
-        linewidths=0,
-    )
-    ax.plot(x_values.ravel(), y_pred.ravel(), label="Network y(x)", color="#d62728")
-    ax.set_xlabel("x")
-    ax.set_ylabel("y")
-    ax.grid(True, alpha=0.3)
-    ax.legend()
-    st.pyplot(fig, clear_figure=True)
-    st.caption(
-        f"Trained epochs: {st.session_state.trained_epochs}, MSE: {current_loss:.6f}"
-    )
+# Render plot and, in manual mode, show controls to the right
+with plot_container:
+    left_col, right_col = st.columns(2)
 
-with right_col:
-    st.subheader("Training Loss (MSE)")
-    if st.session_state.loss_history:
-        fig2, ax2 = plt.subplots(figsize=(6, 4))
-        ax2.plot(st.session_state.loss_history, color="#2ca02c")
-        ax2.set_xlabel("Epoch")
-        ax2.set_ylabel("MSE")
-        ax2.set_yscale("log")
-        ax2.grid(True, which="both", alpha=0.3)
-        st.pyplot(fig2, clear_figure=True)
+    if mode == "Manual (ReLU sum)":
+        # First render controls on the right and compute prediction
+        with right_col:
+            st.subheader("Manual parameters per hidden neuron")
+            st.markdown("Enter one input weight w1 and one bias b1 per hidden neuron. Optional: output weights w2 and output bias b2.")
+            include_out_now = st.session_state.get("manual_use_out", False)
+            for i in range(hidden_units):
+                cols = st.columns(3 if include_out_now else 2)
+                w_val = cols[0].number_input(
+                    f"w1[{i}]",
+                    value=float(st.session_state.manual_w1[i] if i < len(st.session_state.manual_w1) else 1.0),
+                    step=0.1,
+                    format="%f",
+                    key=f"manual_w1_{i}",
+                )
+                b_val = cols[1].number_input(
+                    f"b1[{i}]",
+                    value=float(st.session_state.manual_b1[i] if i < len(st.session_state.manual_b1) else 0.0),
+                    step=0.1,
+                    format="%f",
+                    key=f"manual_b1_{i}",
+                )
+                if i < len(st.session_state.manual_w1):
+                    st.session_state.manual_w1[i] = float(w_val)
+                if i < len(st.session_state.manual_b1):
+                    st.session_state.manual_b1[i] = float(b_val)
+                if include_out_now:
+                    w2_val = cols[2].number_input(
+                        f"w2[{i}]",
+                        value=float(st.session_state.manual_w2[i] if i < len(st.session_state.manual_w2) else 1.0),
+                        step=0.1,
+                        format="%f",
+                        key=f"manual_w2_{i}",
+                    )
+                    if i < len(st.session_state.manual_w2):
+                        st.session_state.manual_w2[i] = float(w2_val)
+            if include_out_now:
+                st.session_state.manual_b2 = st.number_input(
+                    "Output bias b2",
+                    value=float(st.session_state.get("manual_b2", 0.0)),
+                    step=0.1,
+                    format="%f",
+                )
+
+            # Compute prediction after controls update
+            w1 = np.asarray(st.session_state.manual_w1[:hidden_units], dtype=np.float64)
+            b1 = np.asarray(st.session_state.manual_b1[:hidden_units], dtype=np.float64)
+            z = x_scaled @ w1.reshape(1, -1) + b1.reshape(1, -1)
+            hidden = np.maximum(0.0, z)
+            if include_out_now and len(st.session_state.manual_w2) == hidden_units:
+                w2 = np.asarray(st.session_state.manual_w2, dtype=np.float64)
+                b2 = float(st.session_state.get("manual_b2", 0.0))
+                y_pred = hidden @ w2.reshape(-1, 1) + b2
+            else:
+                y_pred = np.sum(hidden, axis=1, keepdims=True)
+            current_loss = compute_loss(y_pred, y_true)
+
+        # Now draw the plot using the updated manual prediction
+        with left_col:
+            st.subheader("Function vs. Network Approximation")
+            fig, ax = plt.subplots(figsize=(6, 4))
+            ax.plot(
+                x_values.ravel(),
+                y_noiseless.ravel(),
+                label="True f(x) (noiseless)",
+                color="#1f77b4",
+                alpha=0.35,
+                linewidth=1.5,
+            )
+            ax.plot(x_values.ravel(), y_pred.ravel(), label="Network y(x)", color="#d62728")
+            ax.set_xlabel("x")
+            ax.set_ylabel("y")
+            # Fix y-range to the real function values in manual mode
+            y_min_real = float(np.min(y_noiseless))
+            y_max_real = float(np.max(y_noiseless))
+            y_span = y_max_real - y_min_real
+            y_pad = 0.25 * y_span if y_span > 0 else 0.5
+            ax.set_ylim(y_min_real - y_pad, y_max_real + y_pad)
+            ax.grid(True, alpha=0.3)
+            ax.legend()
+            st.pyplot(fig, clear_figure=True)
+            st.caption(f"Manual mode — MSE: {current_loss:.6f}")
+
     else:
-        st.info("Click 'Train' to begin optimizing the network.")
+        # Automated mode: plot on left, training loss on right
+        with left_col:
+            st.subheader("Function vs. Network Approximation")
+            fig, ax = plt.subplots(figsize=(6, 4))
+            ax.plot(
+                x_values.ravel(),
+                y_noiseless.ravel(),
+                label="True f(x) (noiseless)",
+                color="#1f77b4",
+                alpha=0.35,
+                linewidth=1.5,
+            )
+            ax.scatter(
+                x_values.ravel(),
+                y_true.ravel(),
+                s=12,
+                color="#1f77b4",
+                alpha=0.8,
+                label="Samples",
+                zorder=3,
+                linewidths=0,
+            )
+            ax.plot(x_values.ravel(), y_pred.ravel(), label="Network y(x)", color="#d62728")
+            ax.set_xlabel("x")
+            ax.set_ylabel("y")
+            ax.grid(True, alpha=0.3)
+            ax.legend()
+            st.pyplot(fig, clear_figure=True)
+            st.caption(
+                f"Trained epochs: {st.session_state.trained_epochs}, MSE: {current_loss:.6f}"
+            )
+
+        with right_col:
+            st.subheader("Training Loss (MSE)")
+            if st.session_state.loss_history:
+                fig2, ax2 = plt.subplots(figsize=(6, 4))
+                ax2.plot(st.session_state.loss_history, color="#2ca02c")
+                ax2.set_xlabel("Epoch")
+                ax2.set_ylabel("MSE")
+                ax2.set_yscale("log")
+                ax2.grid(True, which="both", alpha=0.3)
+                st.pyplot(fig2, clear_figure=True)
+            else:
+                st.info("Click 'Train' to begin optimizing the network.")
 
 
 st.markdown(
