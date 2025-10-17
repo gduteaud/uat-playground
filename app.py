@@ -123,7 +123,9 @@ st.set_page_config(page_title="UAT Playground", layout="wide")
 st.title("Universal Approximation Theorem Visual Playground")
 st.write(
     "Explore the Universal Approximation Theorem using a 1-hidden-layer feedforward neural network to approximate a target function.  \n"
-    "The theorem states that, given enough neurons, such a network can approximate any continuous function to any degree of accuracy."
+    "The theorem states that, given enough neurons, such a network can approximate any continuous function to any degree of accuracy.  \n"
+    "Importantly, the theorem only guarantees the existence of a set of model parameters that achieve the above - it does not provide or guarantee a method to find it.  \n"
+    "Thankfully, backpropagation and gradient descent have proven remarkably effective at finding such parameters for a wide range of functions and domains. Try your hand at manual mode if you want to experience firsthand just how much of a difference these methods make."
 )
 
 
@@ -136,11 +138,10 @@ with st.sidebar:
     mode = st.radio(
         "Mode",
         [
-            "Automated (Train)",
-            "Manual (ReLU sum)",
+            "Auto",
+            "Manual",
         ],
         index=0,
-        help="Manual mode lets you set one weight and one bias per hidden neuron and plots the ReLU sum.",
     )
 
     # Data section
@@ -174,7 +175,7 @@ with st.sidebar:
     x_min = -float(R)
     x_max = float(R)
 
-    if mode == "Automated (Train)":
+    if mode == "Auto":
         num_points = int(st.number_input("Number of samples (max 512)", value=int(st.session_state.get("num_points_input", 64)), min_value=1, max_value=512, step=32, key="num_points_input"))
         noise_std = st.number_input("Noise std (added to target)", value=float(st.session_state.get("noise_std_input", 0.0)), min_value=0.0, max_value=0.5, step=0.01, key="noise_std_input")
     else:
@@ -189,7 +190,7 @@ with st.sidebar:
     seed = 42  # fixed seed
 
     # Controls differ per mode
-    if mode == "Automated (Train)":
+    if mode == "Auto":
         learning_rate = st.number_input("Learning rate", value=0.05, min_value=0.0001, max_value=1.0, step=0.01, format="%f")
         epochs_per_click = int(st.number_input("Epochs per Train", value=200, min_value=10, max_value=5000, step=10))
 
@@ -242,7 +243,7 @@ else:
 
 
 # Initialize/handle parameters based on mode
-if mode == "Automated (Train)":
+if mode == "Auto":
     # Initialize or update model parameters in session state
     fingerprint = config_fingerprint(hidden_units, activation_name, int(seed))
     if "params" not in st.session_state or reset_weights or st.session_state.get("fingerprint") != fingerprint:
@@ -293,30 +294,13 @@ else:
     # Manual prediction will be computed after rendering controls (to the right of plot)
 
 
-# Parameter explanations (main area)
-st.subheader("Parameters")
-st.markdown(
-    """
-- **Range R**: domain is [-R, R] for sampling input x.
-- **Number of samples**: number of grid points between -R and R.
-- **Noise std**: standard deviation of Gaussian noise added to the target values.
-- **Hidden neurons**: width of the hidden layer; higher increases model capacity (max 128).
-- **Learning rate**: gradient descent step size; larger is faster but can be unstable.
-- **Epochs per Train**: optimization steps performed each time you click Train.
-- **Reset weights**: reinitializes network parameters (fixed seed ensures determinism).
-- **Custom expression f(x)**: NumPy-style expression using variable x (e.g., `x**3 - x`).
-
-Plot shows sampled points (blue dots), the noiseless true function (light blue line), and the network output (red line).
-"""
-)
-
 plot_container = st.container()
 
 # Render plot and, in manual mode, show controls to the right
 with plot_container:
     left_col, right_col = st.columns(2)
 
-    if mode == "Manual (ReLU sum)":
+    if mode == "Manual":
         # First render controls on the right and compute prediction
         with right_col:
             st.subheader("Manual parameters per hidden neuron")
@@ -375,7 +359,7 @@ with plot_container:
 
         # Now draw the plot using the updated manual prediction
         with left_col:
-            st.subheader("Function vs. Network Approximation")
+            st.subheader("Target Function vs. Network Approximation")
             fig, ax = plt.subplots(figsize=(6, 4))
             ax.plot(
                 x_values.ravel(),
@@ -397,12 +381,28 @@ with plot_container:
             ax.grid(True, alpha=0.3)
             ax.legend()
             st.pyplot(fig, clear_figure=True)
-            st.caption(f"Manual mode — MSE: {current_loss:.6f}")
+            st.caption(f"MSE: {current_loss:.6f}")
+            st.subheader("Manual Mode Settings")
+            st.markdown(
+                """
+- **Target function**: the function to approximate.
+- **Custom expression f(x)**: NumPy-style expression using variable x (e.g., `x**3 - x`), if *Target function* is set to "Custom expression".
+- **Range R**: target function domain is [-R, R].
+- **Hidden neurons**: width (number of neurons) of the hidden layer; higher increases model capacity (max 128).
+- **Reset manual params**: resets the manual parameters (weights and biases) to the default values.
+- **Include output weights + bias**: exposes the output weights and bias as settable manual parameters.
+- **For each hidden neuron**:
+    - **w1[i]**: weight from the input to the i-th hidden neuron.
+    - **b1[i]**: bias for the i-th hidden neuron.
+    - **w2[i]**: weight from the i-th hidden neuron to the output.
+    - **b2**: bias for the output.
+"""
+            )
 
     else:
-        # Automated mode: plot on left, training loss on right
+        # Auto mode: plot on left, training loss on right
         with left_col:
-            st.subheader("Function vs. Network Approximation")
+            st.subheader("Target Function vs. Network Approximation")
             fig, ax = plt.subplots(figsize=(6, 4))
             ax.plot(
                 x_values.ravel(),
@@ -429,7 +429,23 @@ with plot_container:
             ax.legend()
             st.pyplot(fig, clear_figure=True)
             st.caption(
-                f"Trained epochs: {st.session_state.trained_epochs}, MSE: {current_loss:.6f}"
+                f"Total rained epochs: {st.session_state.trained_epochs}, MSE: {current_loss:.6f}"
+            )
+            st.subheader("Auto Mode Settings")
+            st.markdown(
+                """
+- **Target function**: the function to approximate.
+- **Custom expression f(x)**: NumPy-style expression using variable x (e.g., `x**3 - x`), if *Target function* is set to "Custom expression".
+- **Range R**: domain is [-R, R] for sampling input x.
+- **Number of samples**: number of grid points between -R and R.
+- **Noise std**: standard deviation of Gaussian noise added to the target values.
+- **Hidden neurons**: width (number of neurons) of the hidden layer; higher increases model capacity (max 128).
+- **Learning rate**: gradient descent step size; larger is faster but can be unstable.
+- **Epochs per Train**: number of optimization steps performed each time you click Train.
+- **Reset weights**: reinitializes network parameters.
+- **Train**: run *Epochs per Train* model training steps to optimize the network parameters.
+- **Clear loss history**: clears the loss history.
+"""
             )
 
         with right_col:
@@ -444,14 +460,3 @@ with plot_container:
                 st.pyplot(fig2, clear_figure=True)
             else:
                 st.info("Click 'Train' to begin optimizing the network.")
-
-
-st.markdown(
-    """
-**Tips**
-
-- Increase hidden neurons (up to 128) to improve capacity.
-"""
-)
-
-
